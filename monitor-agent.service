@@ -1,0 +1,16 @@
+[Unit]
+Description=轻量服务器监控采集器
+After=network.target
+
+[Service]
+Type=simple
+# 把下面两行路径换成你实际的安装位置：
+# 采集器脚本放 /opt/server-monitor/monitor-agent.py，
+# 配置文件放 /etc/server-monitor/config.json（从 config.example.json 复制过去再改）。
+ExecStart=/usr/bin/python3 /opt/server-monitor/monitor-agent.py --config /etc/server-monitor/config.json
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

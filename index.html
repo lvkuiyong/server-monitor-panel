@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>服务器实时监控</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f7; --text: #1a1a1a; --muted: #666666;
+    --border: #e5e5e5; --accent: #c0392b; --code-bg: #f4f4f4;
+  }
+  [data-theme="dark"] {
+    --bg: #1b1b1e; --surface: #26262b; --text: #e8e8e8; --muted: #a0a0a0;
+    --border: #3a3a40; --accent: #e07856; --code-bg: #2b2b31;
+  }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    padding: 16px 14px 40px; }
+  .wrap, .wrap * { box-sizing: border-box; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 8px; padding: 6px 4px 4px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #22c55e; flex: none; }
+  .dot.off { background: #c0c4c8; }
+  h1 { font-size: 21px; font-weight: 700; margin: 0; }
+  .meta { margin-left: auto; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .sub { font-size: 13px; color: var(--muted); padding: 2px 4px 14px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px 16px 14px; margin-bottom: 14px; }
+  .row1 { display: flex; align-items: center; gap: 8px; }
+  .row1 .dot { width: 10px; height: 10px; }
+  .name { font-size: 17px; font-weight: 700; }
+  .uptime { margin-left: auto; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .subname { font-size: 12px; color: var(--muted); padding: 2px 0 12px 18px; }
+  .sysinfo { font-size: 12.5px; color: var(--muted); line-height: 1.7; padding: 0 0 12px 18px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+  .line { display: flex; justify-content: space-between; font-size: 15px; padding: 5px 0 3px; }
+  .line .k { color: var(--text); }
+  .line .v { font-variant-numeric: tabular-nums; }
+  /* 参考图风格：分段条 + 2×2 指标格 + 上下行 + 延迟/丢包历史条 */
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; padding: 12px 0 4px; border-top: 1px solid var(--border); margin-top: 12px; }
+  .metric { padding: 6px 0 8px; }
+  .metric .m-head, .latcell .m-head { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); }
+  .metric .m-head svg, .latcell .m-head svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+  .metric .m-val, .latcell .m-val { margin-left: auto; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .metric .m-val small, .latcell .m-val small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .metric .m-sub { font-size: 12px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seg { display: flex; gap: 2px; margin-top: 7px; }
+  .seg i { flex: 1; height: 8px; border-radius: 2px; background: var(--border); }
+  .seg i.on { background: var(--seg, #22c55e); }
+  .seg.hist i { height: 14px; border-radius: 3px; }
+  .netgrid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; padding: 10px 0 4px; border-top: 1px solid var(--border); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .netcell { display: flex; align-items: center; gap: 6px; font-size: 14px; padding: 3px 0; }
+  .netcell .arrow { color: var(--muted); font-size: 15px; }
+  .netcell .rate { font-size: 17px; font-weight: 700; }
+  .netcell .rate small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 1px; }
+  .netcell .total { font-size: 15px; font-weight: 600; color: var(--text); }
+  .latgrid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; padding: 10px 0 2px; border-top: 1px solid var(--border); margin-top: 6px; }
+  .svc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; color: var(--text); }
+  .pill i { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
+  .pill.down i { background: #ef4444; }
+  .pill.unknown i { background: #f59e0b; }
+  .top { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .top h3 { font-size: 13px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  .top table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  .top td { padding: 3px 0; }
+  .top td.n { color: var(--text); }
+  .top td.v { text-align: right; color: var(--muted); white-space: nowrap; }
+  .top .tbar { height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; margin: 2px 0 6px; }
+  .top .tbar > i { display: block; height: 100%; background: #22c55e; min-width: 6px; }
+  .chart-box { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px 10px; margin-bottom: 14px; }
+  .chart-box h3 { font-size: 13px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  .chart-box h3 span { float: right; color: var(--text); font-variant-numeric: tabular-nums; }
+  .chart-box canvas { width: 100%; height: 96px; display: block; }
+  .chart-legend { font-size: 12px; color: var(--muted); padding-top: 4px; }
+  .chart-legend b { color: #22c55e; font-weight: 600; }
+  .chart-legend b.up { color: #3b82f6; }
+  footer { text-align: center; font-size: 12px; color: var(--muted); padding-top: 6px; }
+  .err { display: none; background: #fef2f2; color: #b91c1c; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
+  .err.show { display: block; }
+  /* 电脑端：两栏仪表盘，两张曲线图并排，进程列表收紧；指标和上下行改四列一排 */
+  @media (min-width: 1024px) {
+    .wrap { max-width: min(1200px, 100%); display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+    .wrap > header, .wrap > .sub, .wrap > .err, .wrap > #cards, .wrap > footer { grid-column: 1 / -1; }
+    .metrics { grid-template-columns: repeat(4, 1fr); }
+    .netgrid { grid-template-columns: repeat(4, 1fr); }
+    .top td { padding: 2px 0; }
+    .top .tbar { margin: 1px 0 4px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="dot" id="fleetDot"></span>
+    <h1>服务器实时监控</h1>
+    <span class="meta" id="fleetMeta">— / — 在线</span>
+  </header>
+  <div class="sub" id="fleetSub">正在连接服务器，首次加载约需几秒…</div>
+  <div class="err" id="errBox">连接服务器失败，正在重试…</div>
+  <div class="chart-box">
+    <h3>CPU 使用率 · 最近 6 分钟 <span id="cpuNow">—</span></h3>
+    <canvas id="cpuChart" width="600" height="96"></canvas>
+  </div>
+  <div class="chart-box">
+    <h3>实时网速 · 最近 6 分钟 <span id="netNow">—</span></h3>
+    <canvas id="netChart" width="600" height="96"></canvas>
+    <div class="chart-legend"><b>—</b> 下载 &nbsp; <b class="up">—</b> 上传</div>
+  </div>
+  <div id="cards"></div>
+  <footer>数据每 5 秒更新 · 仅展示本机运行状态，不含任何账号信息</footer>
+</div>
+<script>
+if (!document.documentElement.getAttribute('data-theme')) {
+  var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+}
+const $ = s => document.querySelector(s);
+let fails = 0;
+const hist = []; // {cpu, down, up}，最近 72 个点 = 6 分钟
+
+function fmtBytes(b) {
+  if (b == null) return '—';
+  if (b < 1024) return b.toFixed(0) + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+  if (b < 1024 * 1024 * 1024) return (b / 1048576).toFixed(1) + ' MB';
+  return (b / 1073741824).toFixed(1) + ' GB';
+}
+function fmtRate(bps) { return bps == null ? '—' : fmtBytes(bps) + '/s'; }
+function fmtKBps(kbps) { return kbps == null ? '—' : fmtBytes(kbps * 1024) + '/s'; }
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  if (d > 0) return '在线 ' + d + ' 天 ' + h + ' 小时';
+  if (h > 0) return '在线 ' + h + ' 小时 ' + m + ' 分';
+  return '在线 ' + m + ' 分';
+}
+function pct(used, total) { return total ? used / total * 100 : 0; }
+
+// 参考图风格：分段条（24 格）+ 延迟/丢包历史
+const SEG_N = 24;
+function segBar(p, color) {
+  const n = Math.max(0, Math.min(SEG_N, Math.round(p / 100 * SEG_N)));
+  let s = '<div class="seg" style="--seg:' + color + '">';
+  for (let i = 0; i < SEG_N; i++) s += '<i class="' + (i < n ? 'on' : '') + '"></i>';
+  return s + '</div>';
+}
+function histSegBar(samples, colorFn) {
+  // samples：最近 24 个值（null 表示缺失/失败），左对齐补灰格
+  const list = samples.slice(-SEG_N);
+  let s = '<div class="seg hist">';
+  for (let i = 0; i < SEG_N; i++) {
+    const v = i < SEG_N - list.length ? null : list[i - (SEG_N - list.length)];
+    const c = v == null ? null : colorFn(v);
+    s += c ? '<i style="background:' + c + '"></i>' : '<i></i>';
+  }
+  return s + '</div>';
+}
+function rateParts(bps) {
+  if (bps == null) return '—';
+  const t = fmtRate(bps).split(' ');
+  return t[0] + '<small>' + (t[1] || '') + '</small>';
+}
+const ICON_CPU = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>';
+const ICON_MEM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 11v2M10 11v2M14 11v2M18 11v2"/></svg>';
+const ICON_DISK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>';
+const ICON_LOAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19a9 9 0 1 1 16 0"/><path d="M12 14l4.5-4.5"/><circle cx="12" cy="14" r="1.6"/></svg>';
+const ICON_CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+const ICON_WIFIOFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 13a10 10 0 0 1 4.6-2.6"/><path d="M19 13a10 10 0 0 0-2.6-2.2"/><path d="M12 20h.01"/></svg>';
+// 延迟/丢包：本页每次拉 stats.json 的实测往返耗时和成功率（不是服务器去 ping 别人）
+const latHist = [];   // 最近 24 次耗时 ms，失败记 null
+const lossHist = [];  // 最近 24 次是否成功
+let lastLatency = null;
+
+function drawChart(id, seriesList, colors, maxV, fmtLabel, headroom) {
+  const c = $(id);
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  const flat = seriesList.flat();
+  const max = Math.max(maxV || 0, ...flat, 0);
+  // headroom：CPU 是硬上限 100%，不留余量；网速是动态上限，留 1.3 倍余量，曲线不贴顶、刻度不被压
+  const plotMax = max * (headroom || 1) || 1;
+  const scale = plotMax;
+  const yFor = v => H - (v / scale) * (H - 6) - 3;
+  ctx.strokeStyle = 'rgba(128,128,128,.25)';
+  ctx.lineWidth = 1;
+  [0, 0.25, 0.5, 0.75, 1].forEach(f => {
+    const y = yFor(scale * f);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  });
+  seriesList.forEach((series, si) => {
+    if (!series.length) return;
+    ctx.strokeStyle = colors[si];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    series.forEach((v, i) => {
+      const x = series.length > 1 ? i / (series.length - 1) * W : 0;
+      const y = yFor(v);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+  // 刻度最后画，压在线上面，不会被曲线划断
+  if (fmtLabel) {
+    ctx.fillStyle = 'rgba(128,128,128,.95)';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    [0, 0.25, 0.5, 0.75, 1].forEach(f => {
+      const y = Math.max(7, Math.min(H - 7, yFor(scale * f)));
+      ctx.fillText(fmtLabel(scale * f), 8, y);
+    });
+  }
+}
+
+function topTable(title, rows, key, unit) {
+  if (!rows || !rows.length) return '';
+  // 条长按占总量的绝对百分比计（不是榜内相对值），一眼就能看出实际占用
+  const trs = rows.map(r => {
+    const v = r[key];
+    return '<tr><td class="n">' + r.name + '</td>' +
+      '<td class="v">' + v.toFixed(1) + unit + '</td></tr>' +
+      '<tr><td colspan="2"><div class="tbar"><i style="width:' +
+      Math.min(100, v).toFixed(1) + '%"></i></div></td></tr>';
+  }).join('');
+  return '<div class="top"><h3>' + title + ' <span style="font-weight:400">条长 = 占总量的 %</span></h3><table>' + trs + '</table></div>';
+}
+
+function render(data) {
+  const servers = data.servers || [];
+  const online = servers.length;
+  const t = new Date(data.updated_at);
+  const hh = String(t.getHours()).padStart(2, '0'), mm = String(t.getMinutes()).padStart(2, '0'), ss = String(t.getSeconds()).padStart(2, '0');
+  $('#fleetMeta').textContent = online + '/' + online + ' 在线 · 更新于 ' + hh + ':' + mm + ':' + ss;
+  let down = 0, up = 0;
+  servers.forEach(s => { down += s.net_down_bps; up += s.net_up_bps; });
+  $('#fleetSub').textContent = '总网速 ↓ ' + fmtRate(down) + ' · ↑ ' + fmtRate(up) + ' · 每 5 秒自动刷新';
+  const s0 = servers[0];
+  if (s0) {
+    hist.push({ cpu: s0.cpu_pct, down: s0.net_down_bps, up: s0.net_up_bps });
+    if (hist.length > 72) hist.shift();
+    $('#cpuNow').textContent = s0.cpu_pct + '%';
+    $('#netNow').textContent = '↓ ' + fmtRate(s0.net_down_bps) + ' ↑ ' + fmtRate(s0.net_up_bps);
+    drawChart('#cpuChart', [hist.map(h => h.cpu)], ['#22c55e'], 100, v => Math.round(v) + '%', 1);
+    const netMax = Math.max(...hist.map(h => Math.max(h.down, h.up)), 1);
+    drawChart('#netChart', [hist.map(h => h.down), hist.map(h => h.up)], ['#22c55e', '#3b82f6'], netMax, v => fmtRate(v), 1.3);
+  }
+  $('#cards').innerHTML = servers.map(s => {
+    const memPct = pct(s.mem_used, s.mem_total);
+    const diskPct = pct(s.disk_used, s.disk_total);
+    const swapPct = pct(s.swap_used, s.swap_total);
+    const pills = Object.entries(s.services || {}).map(([k, v]) =>
+      '<span class="pill' + (v === 'active' ? '' : v === 'unknown' ? ' unknown' : ' down') + '"><i></i>' + k + '</span>'
+    ).join('') + (s.fail2ban_banned != null ? '<span class="pill"><i></i>fail2ban 封禁 ' + s.fail2ban_banned + ' 个' + (s.fail2ban_total != null ? '（累计 ' + s.fail2ban_total + '）' : '') + '</span>' : '');
+    const sysinfo = [s.cpu_model, s.os ? s.os + ' · 内核 ' + s.kernel : '', s.boot_time ? '启动于 ' + s.boot_time.replace('T', ' ').slice(0, 19) : '']
+      .filter(Boolean).join('<br>');
+    const inodeLine = (s.inode_total ? '<div class="line"><span class="k">inode</span><span class="v">' + s.inode_used.toLocaleString() + ' / ' + s.inode_total.toLocaleString() + ' · ' + pct(s.inode_used, s.inode_total).toFixed(0) + '%</span></div>' : '');
+    const swapLine = (s.swap_total ? '<div class="line"><span class="k">Swap</span><span class="v">' + fmtBytes(s.swap_used) + ' / ' + fmtBytes(s.swap_total) + ' · ' + swapPct.toFixed(0) + '%</span></div>' + segBar(swapPct, '#14b8a6') : '<div class="line"><span class="k">Swap</span><span class="v">未启用</span></div>');
+    const loadPct = Math.min(100, s.load1 / s.cores * 100);
+    const metric = (icon, label, valHtml, sub, barHtml) =>
+      '<div class="metric"><div class="m-head">' + icon + '<span>' + label + '</span><span class="m-val">' + valHtml + '</span></div>' + barHtml + '<div class="m-sub">' + sub + '</div></div>';
+    const metrics =
+      '<div class="metrics">' +
+      metric(ICON_CPU, 'CPU', s.cpu_pct + '<small>%</small>', s.cores + ' 核', segBar(s.cpu_pct, '#3b82f6')) +
+      metric(ICON_MEM, '内存', memPct.toFixed(0) + '<small>%</small>', fmtBytes(s.mem_used) + ' / ' + fmtBytes(s.mem_total), segBar(memPct, '#8b5cf6')) +
+      metric(ICON_DISK, '磁盘', diskPct.toFixed(0) + '<small>%</small>', fmtBytes(s.disk_used) + ' / ' + fmtBytes(s.disk_total), segBar(diskPct, '#f97316')) +
+      metric(ICON_LOAD, '负载', s.load1.toFixed(2), s.load1.toFixed(2) + ' / ' + s.load5.toFixed(2) + ' / ' + s.load15.toFixed(2), segBar(loadPct, '#ec4899')) +
+      '</div>';
+    const rateColor = bps => bps < 1024 ? '#22c55e' : '#f59e0b';
+    const netgrid =
+      '<div class="netgrid">' +
+      '<div class="netcell"><span class="arrow">↑</span><span class="rate" style="color:' + rateColor(s.net_up_bps) + '">' + rateParts(s.net_up_bps) + '</span></div>' +
+      '<div class="netcell"><span class="arrow">↑</span><span class="total">' + fmtBytes(s.net_up_total) + '</span></div>' +
+      '<div class="netcell"><span class="arrow">↓</span><span class="rate" style="color:' + rateColor(s.net_down_bps) + '">' + rateParts(s.net_down_bps) + '</span></div>' +
+      '<div class="netcell"><span class="arrow">↓</span><span class="total">' + fmtBytes(s.net_down_total) + '</span></div>' +
+      '</div>';
+    const latColor = lastLatency == null ? 'var(--muted)' : lastLatency < 100 ? '#22c55e' : lastLatency < 300 ? '#f59e0b' : '#ef4444';
+    const lossFails = lossHist.filter(x => !x).length;
+    const lossPct = lossHist.length ? lossFails / lossHist.length * 100 : 0;
+    const lossColor = lossPct === 0 ? '#22c55e' : lossPct < 20 ? '#f59e0b' : '#ef4444';
+    const latgrid =
+      '<div class="latgrid">' +
+      '<div class="latcell"><div class="m-head">' + ICON_CLOCK + '<span>延迟</span><span class="m-val" style="color:' + latColor + '">' + (lastLatency == null ? '—' : lastLatency + '<small>ms</small>') + '</span></div>' +
+      histSegBar(latHist, v => v < 100 ? '#22c55e' : v < 300 ? '#f59e0b' : '#ef4444') + '</div>' +
+      '<div class="latcell"><div class="m-head">' + ICON_WIFIOFF + '<span>丢包</span><span class="m-val" style="color:' + lossColor + '">' + (lossHist.length ? lossPct.toFixed(1) + '<small>%</small>' : '—') + '</span></div>' +
+      histSegBar(lossHist.map(ok => ok ? 0 : 1), v => v ? '#ef4444' : '#22c55e') + '</div>' +
+      '</div>';
+    return '<div class="card">' +
+      '<div class="row1"><span class="dot"></span><span class="name">' + s.flag + ' ' + s.name + '</span>' +
+      '<span class="uptime">' + fmtUptime(s.uptime_s) + '</span></div>' +
+      '<div class="subname">' + s.subtitle + '</div>' +
+      (sysinfo ? '<div class="sysinfo">' + sysinfo + '</div>' : '') +
+      metrics +
+      '<div class="line"><span class="k">内存明细</span><span class="v">可用 ' + fmtBytes(s.mem_available) + ' · 缓存 ' + fmtBytes(s.mem_cached) + ' · 缓冲 ' + fmtBytes(s.mem_buffers) + '</span></div>' +
+      swapLine +
+      inodeLine +
+      '<div class="line"><span class="k">磁盘读写</span><span class="v">读 ' + fmtKBps(s.disk_read_kbps) + ' · 写 ' + fmtKBps(s.disk_write_kbps) + '</span></div>' +
+      '<div class="line"><span class="k">TCP 连接</span><span class="v">' + (s.tcp_established != null ? s.tcp_established + ' 个' : '—') + '</span></div>' +
+      netgrid +
+      latgrid +
+      topTable('占用 CPU 前 5（进程名，不含命令行）', s.top_cpu, 'cpu', '%') +
+      topTable('占用内存前 5（进程名，不含命令行）', s.top_mem, 'mem', '%') +
+      (pills ? '<div class="svc">' + pills + '</div>' : '') +
+    '</div>';
+  }).join('');
+}
+
+async function fetchStats(timeoutMs) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch('stats.json', { cache: 'no-store', signal: ctl.signal });
+    if (!r.ok) throw new Error('http ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+async function tick() {
+  const t0 = performance.now();
+  try {
+    const data = await fetchStats(4000);
+    lastLatency = Math.round(performance.now() - t0);
+    latHist.push(lastLatency); if (latHist.length > SEG_N) latHist.shift();
+    lossHist.push(true); if (lossHist.length > SEG_N) lossHist.shift();
+    fails = 0;
+    $('#fleetDot').classList.remove('off');
+    $('#errBox').classList.remove('show');
+    render(data);
+  } catch (e) {
+    latHist.push(null); if (latHist.length > SEG_N) latHist.shift();
+    lossHist.push(false); if (lossHist.length > SEG_N) lossHist.shift();
+    fails++;
+    if (fails >= 2) {
+      $('#fleetDot').classList.add('off');
+      $('#errBox').classList.add('show');
+      $('#fleetSub').textContent = '连接中断，正在重试…';
+    } else {
+      // 首轮失败 1 秒后立即重试，不等 5 秒一轮
+      setTimeout(tick, 1000);
+    }
+  }
+}
+tick();
+setInterval(tick, 5000);
+</script>
+</body>
+</html>

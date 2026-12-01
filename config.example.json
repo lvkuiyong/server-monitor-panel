@@ -1,0 +1,27 @@
+{
+  "interval_seconds": 5,
+  "interface": "",
+  "output_paths": [
+    "/var/lib/server-monitor/stats.json"
+  ],
+  "server_name": "我的服务器",
+  "server_flag": "",
+  "server_subtitle": "",
+  "services": [
+    {
+      "label": "Nginx",
+      "unit": "nginx"
+    },
+    {
+      "label": "Docker",
+      "unit": "docker"
+    },
+    {
+      "label": "SSH",
+      "unit": "sshd"
+    }
+  ],
+  "fail2ban_jail": null,
+  "top_processes_limit": 5,
+  "service_check_every": 6
+}
